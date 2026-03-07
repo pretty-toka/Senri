@@ -65,14 +65,22 @@ bool PtraceSession::run(const std::string& program, const std::vector<std::strin
     }
 
     pid_ = static_cast<std::int32_t>(child);
+    active_tid_ = pid_;
     stopped_ = true;
     target_path_ = detail::read_proc_exe(pid_);
     if (target_path_.empty()) {
         target_path_ = program;
     }
     breakpoints_.clear();
+    disabled_breakpoints_.clear();
     pending_breakpoint_.reset();
+    temporary_breakpoints_.clear();
+    breakpoint_conditions_.clear();
+    reset_delta_state();
     symbol_cache_.clear();
+    traced_tids_.clear();
+    traced_tids_.insert(pid_);
+    watchpoints_.clear();
 
     apply_ptrace_options(pid_);
     refresh_target_metadata();
@@ -123,10 +131,18 @@ bool PtraceSession::attach(std::int32_t pid) {
     }
 
     pid_ = pid;
+    active_tid_ = pid_;
     stopped_ = true;
     breakpoints_.clear();
+    disabled_breakpoints_.clear();
     pending_breakpoint_.reset();
+    temporary_breakpoints_.clear();
+    breakpoint_conditions_.clear();
+    reset_delta_state();
     symbol_cache_.clear();
+    traced_tids_.clear();
+    traced_tids_.insert(pid_);
+    watchpoints_.clear();
     target_path_ = detail::read_proc_exe(pid_);
 
     apply_ptrace_options(pid_);
@@ -171,16 +187,66 @@ bool PtraceSession::detach() {
         stopped_ = WIFSTOPPED(status);
     }
 
+    clear_all_watchpoints();
     restore_all_breakpoints();
-    if (ptrace(PTRACE_DETACH, pid_, nullptr, nullptr) == -1) {
+    bool ok = true;
+    std::vector<std::int32_t> tids(traced_tids_.begin(), traced_tids_.end());
+    if (tids.empty()) {
+        tids.push_back(tracee_tid());
+    }
+    for (std::int32_t tid : tids) {
+        if (tid <= 0) {
+            continue;
+        }
+        if (ptrace(PTRACE_DETACH, tid, nullptr, nullptr) == -1) {
+            std::ostringstream oss;
+            oss << "detach failed for tid " << tid << ": " << std::strerror(errno);
+            detail::log_err(oss.str());
+            ok = false;
+        }
+    }
+
+    if (ok) {
+        detail::log_out(detail::kTagOk, "detached");
+    }
+    reset_state();
+    return ok;
+#else
+    detail::log_err("ptrace session is only supported on Linux");
+    return false;
+#endif
+}
+
+bool PtraceSession::kill_target() {
+#if defined(__linux__)
+    if (!is_active()) {
+        detail::log_err("no active session");
+        return false;
+    }
+
+    const auto target_pid = pid_;
+    if (kill(pid_, SIGKILL) == -1) {
         std::ostringstream oss;
-        oss << "detach failed: " << std::strerror(errno);
+        oss << "kill failed: " << std::strerror(errno);
+        detail::log_err(oss.str());
+        return false;
+    }
+
+    int status = 0;
+    while (waitpid(pid_, &status, __WALL) == -1) {
+        if (errno == EINTR) {
+            continue;
+        }
+        std::ostringstream oss;
+        oss << "waitpid failed after kill: " << std::strerror(errno);
         detail::log_err(oss.str());
         reset_state();
         return false;
     }
 
-    detail::log_out(detail::kTagOk, "detached");
+    std::ostringstream oss;
+    oss << "killed pid " << target_pid;
+    detail::log_out(detail::kTagOk, oss.str());
     reset_state();
     return true;
 #else

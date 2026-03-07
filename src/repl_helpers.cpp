@@ -22,6 +22,31 @@ bool parse_u64(const std::string& text, std::uint64_t& value) {
     }
 }
 
+bool parse_hex_bytes(const std::vector<std::string>& tokens, std::size_t start_index, std::vector<std::uint8_t>& out) {
+    out.clear();
+    for (std::size_t i = start_index; i < tokens.size(); ++i) {
+        std::string token = tokens[i];
+        if (token.rfind("0x", 0) == 0 || token.rfind("0X", 0) == 0) {
+            token = token.substr(2);
+        }
+        if (token.empty()) {
+            return false;
+        }
+        if ((token.size() % 2) != 0) {
+            return false;
+        }
+        for (char ch : token) {
+            if (std::isxdigit(static_cast<unsigned char>(ch)) == 0) {
+                return false;
+            }
+        }
+        for (std::size_t pos = 0; pos < token.size(); pos += 2) {
+            out.push_back(static_cast<std::uint8_t>(std::stoul(token.substr(pos, 2), nullptr, 16)));
+        }
+    }
+    return !out.empty();
+}
+
 std::vector<std::string> split_tokens(const std::string& line) {
     std::istringstream iss(line);
     std::vector<std::string> tokens;
@@ -35,21 +60,62 @@ std::vector<std::string> split_tokens(const std::string& line) {
 void print_help() {
     std::cout << "commands:\n";
     std::cout << "  help                         - show commands\n";
-    std::cout << "  run <path> [args...]         - launch target\n";
+    std::cout << "  run | r [path] [args...]     - launch target or rerun last target\n";
+    std::cout << "  start [path] [args...]       - run and stop at main when available\n";
+    std::cout << "  set args [args...]           - set default run arguments\n";
+    std::cout << "  set follow-fork-mode child   - follow child after fork/vfork\n";
     std::cout << "  attach <pid>                 - attach process\n";
     std::cout << "  detach                       - detach current process\n";
+    std::cout << "  kill                         - terminate current target\n";
+    std::cout << "  catch syscall [on|off]       - toggle syscall stops\n";
+    std::cout << "  delta [status|on|off|show]   - stop-to-stop register/stack diff\n";
+    std::cout << "  delta regs <on|off>          - include register changes in delta\n";
+    std::cout << "  delta stack <n>              - track top n qwords from RSP\n";
+    std::cout << "  tui                          - enter the split-screen TUI\n";
     std::cout << "  status                       - show current session state\n";
-    std::cout << "  continue | c                - continue target\n";
-    std::cout << "  si                           - single-step one instruction\n";
+    std::cout << "  continue | c                 - continue target\n";
+    std::cout << "  si | s                       - single-step one instruction\n";
+    std::cout << "  next | ni | n                - step over calls\n";
+    std::cout << "  until | u <addr|symbol>      - continue until address\n";
+    std::cout << "  finish | f                   - run until current function returns\n";
+    std::cout << "  syscall                      - continue until next syscall stop\n";
     std::cout << "  regs                         - print registers\n";
-    std::cout << "  setreg <reg> <value>         - set register (hex/dec)\n";
+    std::cout << "  info registers | i r         - gdb-style register view\n";
+    std::cout << "  info threads | i t           - list traced threads\n";
+    std::cout << "  thread <tid>                 - switch active thread\n";
+    std::cout << "  print | p <expr>             - evaluate/register/symbol expression\n";
+    std::cout << "  setreg <reg> <value>         - set register (eax/ax/al/... supported)\n";
     std::cout << "  b <addr|symbol>              - set breakpoint\n";
+    std::cout << "  tbreak <addr|symbol>         - set one-shot breakpoint\n";
     std::cout << "  del <addr|symbol>            - remove breakpoint\n";
+    std::cout << "  enable <addr|symbol>         - enable breakpoint\n";
+    std::cout << "  disable <addr|symbol>        - disable breakpoint\n";
+    std::cout << "  condition <addr> <expr>      - set breakpoint condition expression\n";
     std::cout << "  bl                           - list breakpoints\n";
+    std::cout << "  info breakpoints | i b       - gdb-style breakpoint list\n";
+    std::cout << "  watch <addr> [size]          - set write watchpoint (1/2/4/8 bytes)\n";
+    std::cout << "  awatch <addr> [size]         - set access watchpoint\n";
+    std::cout << "  rwatch <addr> [size]         - access watchpoint fallback on x86_64\n";
+    std::cout << "  delw <addr>                  - remove watchpoint\n";
+    std::cout << "  wl                           - list watchpoints\n";
+    std::cout << "  info watchpoints | i w       - gdb-style watchpoint list\n";
     std::cout << "  x/<count><fmt><size> <addr>  - examine memory (e.g. x/16xb 0x401000)\n";
+    std::cout << "  dump <addr> <size> <path>    - dump memory range to a file\n";
+    std::cout << "  find <addr> <size> <bytes>   - search memory for hex bytes\n";
+    std::cout << "  findstr <addr> <size> <text> - search memory for ASCII text\n";
+    std::cout << "  patch <addr> <hex-bytes...>  - patch memory (e.g. patch 0x401000 9090)\n";
+    std::cout << "  bt                           - print frame-pointer backtrace\n";
+    std::cout << "  frame [n]                    - show/select current frame\n";
+    std::cout << "  up [n] / down [n]            - move selected frame\n";
+    std::cout << "  info frame                   - show selected frame details\n";
     std::cout << "  disas <addr|symbol> [count]  - disassemble around address\n";
     std::cout << "  maps                         - print /proc/<pid>/maps\n";
+    std::cout << "  info proc mappings           - gdb-style maps alias\n";
     std::cout << "  pid                          - show active pid\n";
+    std::cout << "  focus <addr|symbol>          - set TUI memory focus (TUI)\n";
+    std::cout << "  scroll <pane> <dir> [count]  - scroll disasm|mem|stack in TUI\n";
+    std::cout << "  refresh                      - redraw TUI panes (TUI)\n";
+    std::cout << "  [TUI keys] Tab/h/l j/k J/K   - pane focus and scroll shortcuts\n";
     std::cout << "  quit | q                     - exit\n";
 }
 

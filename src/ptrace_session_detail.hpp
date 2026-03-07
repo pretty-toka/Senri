@@ -9,6 +9,7 @@ inline constexpr const char* kTagRun = "[RUN]";
 inline constexpr const char* kTagOk = "[OK ]";
 inline constexpr const char* kTagStop = "[STP]";
 inline constexpr const char* kTagEvent = "[EVT]";
+inline constexpr const char* kTagDelta = "[DLT]";
 inline constexpr const char* kTagError = "[ERR]";
 
 std::string to_lower(std::string value);

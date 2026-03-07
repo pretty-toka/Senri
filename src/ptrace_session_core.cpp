@@ -110,7 +110,16 @@ std::optional<std::uintptr_t> parse_executable_base(std::int32_t pid, const std:
 }  // namespace
 
 PtraceSession::PtraceSession()
-    : pid_(-1), stopped_(false), is_pie_(false) {}
+    : pid_(-1),
+      active_tid_(-1),
+      stopped_(false),
+      is_pie_(false),
+      follow_fork_mode_(FollowForkMode::Parent),
+      catch_syscalls_(false),
+      syscall_stop_pending_exit_(false),
+      delta_enabled_(false),
+      delta_registers_enabled_(true),
+      delta_stack_words_(4) {}
 
 PtraceSession::~PtraceSession() {
     if (is_active()) {
@@ -130,23 +139,47 @@ std::int32_t PtraceSession::pid() const {
     return pid_;
 }
 
+std::int32_t PtraceSession::active_tid() const {
+    return active_tid_;
+}
+
 const std::string& PtraceSession::target_path() const {
     return target_path_;
+}
+
+bool PtraceSession::is_pie_binary() const {
+    return is_pie_;
 }
 
 std::optional<std::uintptr_t> PtraceSession::executable_base() const {
     return executable_base_;
 }
 
+PtraceSession::FollowForkMode PtraceSession::follow_fork_mode() const {
+    return follow_fork_mode_;
+}
+
+bool PtraceSession::catch_syscalls_enabled() const {
+    return catch_syscalls_;
+}
+
 void PtraceSession::reset_state() {
     pid_ = -1;
+    active_tid_ = -1;
     stopped_ = false;
     target_path_.clear();
     is_pie_ = false;
     executable_base_.reset();
+    syscall_stop_pending_exit_ = false;
+    reset_delta_state();
     symbol_cache_.clear();
     breakpoints_.clear();
+    disabled_breakpoints_.clear();
     pending_breakpoint_.reset();
+    temporary_breakpoints_.clear();
+    breakpoint_conditions_.clear();
+    traced_tids_.clear();
+    watchpoints_.clear();
 }
 
 bool PtraceSession::ensure_stopped(const char* action) const {
@@ -166,7 +199,7 @@ bool PtraceSession::ensure_stopped(const char* action) const {
 bool PtraceSession::apply_ptrace_options(std::int32_t pid) {
 #if defined(__linux__)
     const long opts = PTRACE_O_EXITKILL | PTRACE_O_TRACEEXEC | PTRACE_O_TRACEEXIT | PTRACE_O_TRACEFORK |
-                      PTRACE_O_TRACEVFORK | PTRACE_O_TRACECLONE;
+                      PTRACE_O_TRACEVFORK | PTRACE_O_TRACECLONE | PTRACE_O_TRACESYSGOOD;
     if (ptrace(PTRACE_SETOPTIONS, pid, nullptr, reinterpret_cast<void*>(opts)) == -1) {
         std::ostringstream oss;
         oss << "PTRACE_SETOPTIONS failed: " << std::strerror(errno);
@@ -211,13 +244,13 @@ bool PtraceSession::restore_all_breakpoints() {
     bool ok = true;
     for (const auto& [address, original_byte] : breakpoints_) {
         errno = 0;
-        long word = ptrace(PTRACE_PEEKDATA, pid_, reinterpret_cast<void*>(address), nullptr);
+        long word = ptrace(PTRACE_PEEKDATA, tracee_tid(), reinterpret_cast<void*>(address), nullptr);
         if (word == -1 && errno != 0) {
             ok = false;
             continue;
         }
         long restored = (word & ~0xffL) | static_cast<long>(original_byte);
-        if (ptrace(PTRACE_POKEDATA, pid_, reinterpret_cast<void*>(address), reinterpret_cast<void*>(restored)) == -1) {
+        if (ptrace(PTRACE_POKEDATA, tracee_tid(), reinterpret_cast<void*>(address), reinterpret_cast<void*>(restored)) == -1) {
             ok = false;
         }
     }
@@ -226,6 +259,25 @@ bool PtraceSession::restore_all_breakpoints() {
 #else
     return false;
 #endif
+}
+
+std::int32_t PtraceSession::tracee_tid() const {
+    return active_tid_ > 0 ? active_tid_ : pid_;
+}
+
+bool PtraceSession::set_follow_fork_mode(FollowForkMode mode) {
+    follow_fork_mode_ = mode;
+    std::ostringstream oss;
+    oss << "follow-fork-mode <- " << (mode == FollowForkMode::Child ? "child" : "parent");
+    detail::log_out(detail::kTagOk, oss.str());
+    return true;
+}
+
+bool PtraceSession::set_catch_syscalls(bool enabled) {
+    catch_syscalls_ = enabled;
+    syscall_stop_pending_exit_ = false;
+    detail::log_out(detail::kTagOk, enabled ? "catch syscall enabled" : "catch syscall disabled");
+    return true;
 }
 
 }  // namespace senri

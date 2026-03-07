@@ -11,12 +11,29 @@ option(SENRI_ENABLE_CAPSTONE "Enable Capstone disassembler integration" ON)
 add_executable(senri
     src/main.cpp
     src/repl.cpp
+    src/repl_terminal.cpp
+    src/repl_commands.cpp
+    src/repl_commands_session.cpp
+    src/repl_commands_execution.cpp
+    src/repl_commands_breakpoints.cpp
+    src/repl_commands_delta.cpp
+    src/repl_commands_frames.cpp
+    src/repl_commands_inspect.cpp
+    src/repl_tui.cpp
+    src/repl_tui_stack.cpp
     src/repl_helpers.cpp
     src/ptrace_session_utils.cpp
     src/ptrace_session_core.cpp
     src/ptrace_session_lifecycle.cpp
     src/ptrace_session_execution.cpp
+    src/ptrace_session_breakpoints.cpp
+    src/ptrace_session_delta.cpp
+    src/ptrace_session_expression.cpp
     src/ptrace_session_inspect.cpp
+    src/ptrace_session_registers.cpp
+    src/ptrace_session_stack.cpp
+    src/ptrace_session_threads.cpp
+    src/ptrace_session_memory_tools.cpp
 )
 
 target_include_directories(senri PRIVATE include)
